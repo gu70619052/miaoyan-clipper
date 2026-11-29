@@ -970,7 +970,8 @@ clone.querySelectorAll('p, div, br').forEach((n) => { n.replaceWith(document.cre
 ## 十、后续可做（未做，等你决定）
 
 **v0.6.0 已上架并通过审核**（2026-11-24）→ <https://chromewebstore.google.com/detail/妙言剪藏/pbdpebhchbkgmgdgdehnoppglilakiaj>
-**v0.7.0 已提交审核**（2026-11-24，`PENDING_REVIEW`）→ 出结果会自动 QQ 通知你。
+**v0.7.1 已上架并通过审核**（2026-11-29）→ <https://chromewebstore.google.com/detail/妙言剪藏/pbdpebhchbkgmgdgdehnoppglilakiaj>
+**v0.8.0 已提交审核**（2026-11-29，`PENDING_REVIEW`）→ 出结果会自动 QQ 通知你。
 下面这段保留作为「下一次改动要做的事」的清单：
 
 1. ~~把 `output/miaoyan-clipper/store/privacy.html` 托管到公开地址~~ ✅ 已完成：<https://gu70619052.github.io/miaoyan-clipper/>，商店后台填的就是这个地址
