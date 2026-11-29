@@ -34,6 +34,9 @@
     screenshot: null,
     frame: null,        // { element, box:{x,y,w,h}(文档坐标), adjusted:bool }
     frameDrag: null,
+    prevFrame: null,    // 切换剪藏方式前保留的整篇范围（可以一键切回）
+    prevDraft: null,    // 切换剪藏方式前保留的草稿（可以一键切回）
+    baseLayers: null,   // 主浮层的 rect/size/hint（截图遮罩会临时顶替它们）
     toastAction: null,  // toast 上「继续剪藏」按钮要执行的动作
     toastTimer: null,
   };
@@ -50,6 +53,7 @@
 .hint kbd { background: rgba(255,255,255,0.12); border-radius: 4px; padding: 1px 5px; font-family: inherit; font-size: 11px; }
 .hint button { all: unset; cursor: pointer; color: #8fd6bf; font-size: 12.5px; }
 .hint button:hover { color: #c8f0e2; text-decoration: underline; }
+.hint button[hidden] { display: none; }
 .card { position: fixed; right: 20px; top: 20px; width: 330px; max-width: calc(100vw - 40px); background: #fffdf8; color: #23211d; border-radius: 14px; box-shadow: 0 18px 48px rgba(60,50,35,0.22), 0 2px 6px rgba(60,50,35,0.10); padding: 16px; display: none; pointer-events: auto; border: 1px solid #e6dfd1; }
 .card.show { display: block; }
 .card h3 { margin: 0 0 12px; font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
@@ -64,6 +68,12 @@
 .folder-note { font-size: 11.5px; line-height: 1.55; color: #b8442a; margin: -4px 0 10px; }
 .folder-note:empty { display: none; }
 .actions { display: flex; gap: 8px; margin-top: 12px; }
+.altmodes { display: flex; gap: 8px; margin-top: 10px; }
+.altmodes .btn { font-size: 12px; padding: 7px 8px; text-align: center; }
+.altmodes .btn[hidden] { display: none; }
+.back { display: block; width: 100%; margin-top: 8px; background: none; border: 0; color: #2e9e82; font-size: 12px; cursor: pointer; text-align: left; padding: 2px 0; }
+.back:hover { text-decoration: underline; }
+.back[hidden] { display: none; }
 .btn { all: unset; flex: 1; text-align: center; cursor: pointer; border-radius: 9px; padding: 9px 10px; font-size: 13px; font-weight: 550; transition: background .15s, opacity .15s; }
 .btn.primary { background: #2e9e82; color: #fff; }
 .btn.primary:hover { background: #26876f; }
@@ -118,6 +128,8 @@
 .bar button.ok:hover { background: #62d3b1; }
 .bar button.again, .bar button.cancel { background: rgba(255,255,255,0.10); color: #d3cec5; }
 .bar button.again:hover, .bar button.cancel:hover { background: rgba(255,255,255,0.18); }
+.bar button.mode { background: rgba(77,191,158,0.16); color: #a9e5d2; }
+.bar button.mode:hover { background: rgba(77,191,158,0.28); }
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(10px); display: none; align-items: center; gap: 12px; background: rgba(30,29,27,0.96); color: #e9e6e0; padding: 9px 10px 9px 16px; border-radius: 999px; box-shadow: 0 12px 34px rgba(0,0,0,0.34); pointer-events: auto; font-size: 13px; max-width: calc(100vw - 32px); opacity: 0; transition: opacity .18s ease, transform .18s ease; }
 .toast.show { display: flex; opacity: 1; transform: translateX(-50%) translateY(0); }
 .toast .msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -161,6 +173,11 @@
           <button class="btn ghost more">在面板中编辑</button>
           <button class="btn primary save">保存到妙言</button>
         </div>
+        <div class="altmodes">
+          <button class="btn ghost to-select">改成框选</button>
+          <button class="btn ghost to-shot">改成截图</button>
+        </div>
+        <button class="back" hidden>↩ 回到刚才那篇</button>
         <div class="status"></div>
       </div>
       <div class="toast"><span class="msg"></span><button class="again" hidden>继续剪藏</button></div>`;
@@ -180,11 +197,22 @@
       tags: shadow.querySelector('.tags'),
       save: shadow.querySelector('.save'),
       more: shadow.querySelector('.more'),
+      toSelect: shadow.querySelector('.to-select'),
+      toShot: shadow.querySelector('.to-shot'),
+      back: shadow.querySelector('.back'),
       status: shadow.querySelector('.status'),
       close: shadow.querySelector('.x'),
       toast: shadow.querySelector('.toast'),
       toastMsg: shadow.querySelector('.toast .msg'),
       toastBtn: shadow.querySelector('.toast .again'),
+    };
+    // 截图遮罩会临时把 rect/size/hint 换成它自己那套（openScreenshotOverlay）。
+    // 这里留一份主浮层的引用，cleanupScreenshot 负责换回来 —— 否则切回整篇模式后
+    // showHint 会写进已经从 DOM 摘掉的节点，界面看起来"没反应"。
+    state.baseLayers = {
+      rect: state.layers.rect,
+      size: state.layers.size,
+      hint: state.layers.hint,
     };
     bindHostEvents();
     return state;
@@ -198,6 +226,9 @@
     save.addEventListener('click', onSave);
     more.addEventListener('click', onMore);
     close.addEventListener('click', hideAll);
+    if (state.layers.toSelect) state.layers.toSelect.addEventListener('click', () => switchMode('select'));
+    if (state.layers.toShot) state.layers.toShot.addEventListener('click', () => switchMode('screenshot'));
+    if (state.layers.back) state.layers.back.addEventListener('click', restorePrevious);
     state.layers.toastBtn.addEventListener('click', () => {
       const fn = state.toastAction;
       hideToast();
@@ -208,6 +239,9 @@
   function showHint(text) {
     ensureHost();
     state.layers.hint.innerHTML = `${text}`;
+    // 截图遮罩那条提示里挂着「回到刚才那篇」，innerHTML 会把它冲掉，这里补回去。
+    const L = state.layers;
+    if (L.shotBack && L.shotBack.parentNode !== L.hint) L.hint.appendChild(L.shotBack);
     state.layers.hint.style.display = 'flex';
   }
 
@@ -224,6 +258,9 @@
     state.layers.card.classList.remove('show');
     state.layers.layer.classList.remove('active');
     state.mode = null;
+    // v0.8.0（审计 P2-4）：这里**不**清 prevFrame/prevDraft。
+    // 切到框选后按 Esc 只是关掉浮层，不该把「刚才那篇」一起丢掉；
+    // 真正该清的时机是「开始一次新的剪藏」（beginMode）。
     // 复位拖动态：上一次拖到一半被关掉时，dragging 会一直停在 true，
     // 导致下一次框选的 mouseup 收不到、矩形留在屏幕上（审计 B-1 的同类问题）
     state.dragging = false;
@@ -514,6 +551,8 @@
           ok: state.frameShadow.querySelector('.ok'),
           again: state.frameShadow.querySelector('.again'),
           cancel: state.frameShadow.querySelector('.cancel'),
+          toSelect: state.frameShadow.querySelector('.to-select'),
+          toShot: state.frameShadow.querySelector('.to-shot'),
         };
       }
     }
@@ -550,6 +589,8 @@
         <span class="tip">拖角调整范围</span>
         <button class="ok">✓ 剪藏这块</button>
         <button class="again">重新识别</button>
+        <button class="mode to-select">改成框选</button>
+        <button class="mode to-shot">改成截图</button>
         <button class="cancel">取消</button>
       </div>`;
     const L = {
@@ -560,8 +601,11 @@
       ok: shadow.querySelector('.ok'),
       again: shadow.querySelector('.again'),
       cancel: shadow.querySelector('.cancel'),
+      toSelect: shadow.querySelector('.to-select'),
+      toShot: shadow.querySelector('.to-shot'),
     };
     bindFrameEvents(L);
+    updateAltModes(); // 新建的按钮要按当前方式同步一次显隐
     return L;
   }
 
@@ -575,6 +619,8 @@
       closeFrame();
       startArticleAdjust();
     });
+    if (L.toSelect) L.toSelect.addEventListener('click', () => switchMode('select'));
+    if (L.toShot) L.toShot.addEventListener('click', () => switchMode('screenshot'));
     L.cancel.addEventListener('click', () => {
       closeFrame();
       hideAll();
@@ -880,8 +926,18 @@
     const bar = document.createElement('div');
     bar.className = 'hint';
     bar.innerHTML = '<span>拖拽框选要剪裁的截图区域</span><kbd>Esc</kbd><span>取消</span>';
+    // 截图遮罩盖住整页，结果卡里的「↩ 回到刚才那篇」这时看不见也点不到，
+    // 所以这里再放一颗同样的返回按钮（updateBackButton 会一起管）。
+    const back = document.createElement('button');
+    back.className = 'shot-back';
+    back.type = 'button';
+    back.textContent = '↩ 回到刚才那篇';
+    back.addEventListener('click', restorePrevious);
+    bar.appendChild(back);
     shot.appendChild(bar);
     state.layers.hint = bar;
+    state.layers.shotBack = back;
+    updateBackButton();
 
     shot.addEventListener('mousedown', onShotMouseDown);
     shot.addEventListener('mousemove', onShotMouseMove);
@@ -901,8 +957,18 @@
       state.layers.shot.remove();
       state.layers.shot = null;
     }
+    // 遮罩期间 rect/size/hint 指的是遮罩内部的节点，遮罩一摘它们就成了孤儿；
+    // 不换回来的话，之后 showHint 与框选画框都写进了空气里。
+    const base = state.baseLayers;
+    if (base) {
+      state.layers.rect = base.rect;
+      state.layers.size = base.size;
+      state.layers.hint = base.hint;
+    }
+    state.layers.shotBack = null;
     window.removeEventListener('keydown', onShotKey);
     state.screenshot = null;
+    updateBackButton();
   }
 
   function onShotMouseDown(ev) {
@@ -1011,6 +1077,143 @@
     chrome.runtime.sendMessage({ type: 'MYCLIP_CAPTURED', draft });
   }
 
+  /**
+   * 开始某种剪藏方式（页内浮层）。
+   * 需求池 REQ-04：以前换剪藏方式要 Esc 取消、右键重来；
+   * 现在结果卡与范围框底栏都有「改成框选 / 改成截图」，就地切换。
+   */
+  function startMode(mode) {
+    ensureHost();
+    // 从截图模式切去别的模式（含重新发起一次剪藏）时，遮罩必须先摘掉：
+    // 它是 position:fixed;inset:0;pointer-events:auto，留着会盖住新界面，
+    // 而且此刻 rect/hint 还指着遮罩内部的节点，画框会画进空气里。
+    if (mode !== 'screenshot') cleanupScreenshot();
+    state.mode = mode;
+    if (mode === 'select') {
+      closeFrame(); // 别让范围框和框选遮罩同时挂在页面上
+      state.layers.layer.style.display = 'block';
+      state.layers.layer.classList.add('active');
+      showHint('<span>拖拽框选要剪藏的区域</span><kbd>Esc</kbd><span>取消</span>');
+    } else if (mode === 'selection') {
+      closeFrame();
+      captureSelection();
+    } else if (mode === 'article') {
+      closeFrame();
+      startArticleAdjust();
+    } else if (mode === 'screenshot') {
+      closeFrame();
+      startScreenshotCapture();
+    }
+    updateAltModes();
+  }
+
+  /**
+   * v0.8.0（审计 P2-8）：当前已经是「框选」时，就别再摆一颗「改成框选」。
+   * 结果卡与范围框底栏各有一组按钮，两处一起同步。
+   */
+  function updateAltModes() {
+    [state.shadow, state.frameShadow].forEach((root) => {
+      if (!root) return;
+      const sel = root.querySelector('.to-select');
+      const shot = root.querySelector('.to-shot');
+      if (sel) sel.hidden = state.mode === 'select';
+      if (shot) shot.hidden = state.mode === 'screenshot';
+    });
+  }
+
+  /** 新的一次剪藏（来自后台消息）：清掉上一轮的草稿与「切回」状态 */
+  function beginMode(mode) {
+    state.draft = null;
+    state.prevDraft = null;
+    state.prevFrame = null;
+    updateBackButton();
+    startMode(mode);
+  }
+
+  /**
+   * 就地切换剪藏方式，不丢刚才识别出来的东西：
+   *  · 范围框阶段 → 把识别到的正文范围存进 prevFrame，可以「回到刚才那篇」
+   *  · 结果卡阶段 → 把这一篇草稿存进 prevDraft，可以「回到刚才那篇」
+   */
+  function switchMode(mode) {
+    if (mode !== 'screenshot') cleanupScreenshot();
+    if (state.frame) {
+      state.prevFrame = { frame: state.frame, mode: state.mode };
+    } else if (state.draft) {
+      const L = state.layers;
+      state.prevDraft = {
+        draft: state.draft,
+        mode: state.mode,
+        // 用户可能已经在卡片里改过标题 / 标签，切回来时别丢掉
+        title: L && L.title ? L.title.value : '',
+        tags: L && L.tags ? L.tags.value : '',
+      };
+    }
+    closeFrame();
+    if (state.shadow) {
+      state.layers.card.classList.remove('show');
+      state.layers.layer.style.display = 'none';
+      state.layers.layer.classList.remove('active');
+      state.layers.rect.style.display = 'none';
+    }
+    state.draft = null;
+    updateBackButton();
+    startMode(mode);
+  }
+
+  /** 切回上一段（范围框或草稿） */
+  function restorePrevious() {
+    if (state.prevFrame) {
+      const saved = state.prevFrame;
+      state.prevFrame = null;
+      state.draft = null;
+      state.mode = 'article';
+      state.frame = saved.frame;
+      // 遮罩不撤就会盖在刚恢复的范围框上，还会吞掉鼠标事件。
+      cleanupScreenshot();
+      if (state.shadow) {
+        state.layers.card.classList.remove('show');
+        state.layers.layer.style.display = 'none';
+        state.layers.layer.classList.remove('active');
+      }
+      const L = ensureFrameHost();
+      state.layers = state.layers || {};
+      state.layers.frame = L;
+      renderFrame();
+      showHint('<span>已回到刚才识别的正文范围</span><kbd>Esc</kbd><span>取消</span>');
+      window.addEventListener('scroll', onFrameScroll, { passive: true });
+      window.addEventListener('resize', onFrameScroll);
+      window.addEventListener('keydown', onFrameKey, true);
+      updateBackButton();
+      return;
+    }
+    if (state.prevDraft) {
+      const saved = state.prevDraft;
+      state.prevDraft = null;
+      state.draft = saved.draft;
+      state.mode = saved.mode || state.mode;
+      cleanupScreenshot();
+      showResultCard(saved.draft);
+      const L = state.layers;
+      if (L) {
+        if (saved.title) L.title.value = saved.title;
+        if (saved.tags) L.tags.value = saved.tags;
+      }
+      updateBackButton();
+      return;
+    }
+    showHint('没有可以切回的上一段了');
+  }
+
+  /** 「回到刚才那篇」按钮是否该显示 */
+  function updateBackButton() {
+    const L = state.layers;
+    if (!L) return;
+    const can = Boolean(state.prevFrame || state.prevDraft);
+    if (L.back) L.back.hidden = !can;
+    if (L.shotBack) L.shotBack.hidden = !can;
+  }
+
   function showResultCard(draft) {
     ensureHost();
     const L = state.layers;
@@ -1020,6 +1223,8 @@
     L.save.disabled = false;
     setStatus('', 'info');
     L.card.classList.add('show');
+    updateBackButton();
+    updateAltModes();
     loadFolders();
     prefillTags();
     L.title.focus();
@@ -1247,6 +1452,11 @@
     get mode() { return state.mode; },
     get draft() { return state.draft; },
     get folders() { return state.folders; },
+    get prevFrame() { return state.prevFrame; },
+    get prevDraft() { return state.prevDraft; },
+    switchMode,
+    restorePrevious,
+    updateBackButton,
   };
 
   // ---------------------------------------------------------------- 消息入口
@@ -1256,23 +1466,7 @@
     if (msg.type === 'MYCLIP_START') {
       const mode = msg.mode;
       try {
-        ensureHost();
-        state.mode = mode;
-        if (mode === 'select') {
-          closeFrame(); // 别让范围框和框选遮罩同时挂在页面上
-          state.layers.layer.style.display = 'block';
-          state.layers.layer.classList.add('active');
-          showHint('<span>拖拽框选要剪藏的区域</span><kbd>Esc</kbd><span>取消</span>');
-        } else if (mode === 'selection') {
-          closeFrame();
-          captureSelection();
-        } else if (mode === 'article') {
-          closeFrame();
-          startArticleAdjust();
-        } else if (mode === 'screenshot') {
-          closeFrame();
-          startScreenshotCapture();
-        }
+        beginMode(mode);
         sendResponse({ ok: true });
       } catch (err) {
         sendResponse({ ok: false, error: String(err && err.message) });

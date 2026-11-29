@@ -22,6 +22,8 @@
     <section id="auth-card" class="card auth" hidden>
       <div class="auth-icon">📁</div>
       <h2 id="auth-title">先授权妙言笔记库</h2>
+      <!-- v0.8.0：失败原因（REQ-03）。reason 值供测试与诊断定位，不显示给用户 -->
+      <span id="auth-reason" class="reason" hidden></span>
       <p class="muted" id="auth-desc">
         妙言没有开放接口，本扩展通过 Chrome 的文件系统权限直接往你的妙言库目录里写 Markdown。
         授权一次即可长期有效，笔记不会离开你的电脑。
@@ -35,6 +37,8 @@
     <!-- 空状态 -->
     <section id="empty-card" class="card empty" hidden>
       <h2>还没有剪藏内容</h2>
+      <!-- v0.8.0：首次安装引导（REQ-02），选完目录后自动消失 -->
+      <ol class="guide-steps" id="panel-guide-steps" hidden></ol>
       <button id="btn-clip-current" class="btn primary block">剪藏当前页面</button>
       <ul class="guide">
         <li><b>工具栏图标</b>：点地址栏旁的扩展图标 = 直接剪藏当前页（还能拖范围框调整）</li>

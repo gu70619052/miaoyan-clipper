@@ -9,6 +9,7 @@ import { getRootHandle, ensurePermission } from '../lib/fsdb.js';
 import { readFolderTree } from '../lib/foldercache.js';
 import { originPattern } from '../lib/permissions.js';
 import { resolveAutoFolder } from '../lib/autofolder.js';
+import { markClippedOnce, markSavedOnce } from '../lib/onboarding.js';
 
 /**
  * v0.6.0 起不再静态注入内容脚本，改为「用到才注入」。
@@ -64,12 +65,25 @@ try {
   /* 老版本 Chrome 忽略 */
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
   setupMenus();
   try {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
   } catch (err) {
     /* 老版本 Chrome 忽略 */
+  }
+  // v0.8.0（REQ-02）：首次安装自动打开一次设置页，给三步引导。
+  // 只在 install 时做，升级不打扰老用户。
+  if (details && details.reason === 'install') {
+    chrome.storage.local.set({ showGuideOnce: true }).catch(() => {});
+    // 延后一点，等扩展初始化完再开
+    setTimeout(() => {
+      try {
+        chrome.runtime.openOptionsPage();
+      } catch (err) {
+        /* 忽略 */
+      }
+    }, 600);
   }
 });
 
@@ -314,6 +328,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       // 截图剪藏的草稿可能很大，storage.session 有 10MB 配额；
       // 写失败必须让页面知道，不能静默丢（审计 P1-10）。
       rememberActiveUrl(msg.draft && msg.draft.url);
+      // v0.8.0（REQ-02）：引导第 ② 步「剪藏过一次」打点
+      markClippedOnce().catch(() => {});
       chrome.storage.session.set({ draft: msg.draft }).catch((err) => {
         try {
           chrome.storage.session.remove('draft');
@@ -409,6 +425,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         .then(async (res) => {
           if (res && res.ok) {
             await markClippedTab(msg.draft);
+            // v0.8.0（REQ-02）：引导第 ③ 步「保存过一次」打点
+            await markSavedOnce().catch(() => {});
           }
           // 后台上下文读不到 iCloud 目录句柄（NO_ROOT）或权限失效（PERMISSION_REQUIRED）时，
           // 把请求交给侧栏（扩展页上下文）代存——那里的句柄和权限都是有效的。

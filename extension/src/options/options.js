@@ -3,6 +3,8 @@
  */
 import {
   getRootHandle,
+  getRootHandleWithRetry,
+  scheduleRootRecheck,
   saveRootHandle,
   clearRootHandle,
   ensurePermission,
@@ -14,11 +16,57 @@ import { listFolders } from '../lib/writer.js';
 import { readFolderTree, cacheFolderTree, clearFolderTree } from '../lib/foldercache.js';
 import { getGrantedOrigins, removeOriginPermissions } from '../lib/permissions.js';
 import { newRuleId } from '../lib/autofolder.js';
+import { diagnose, probeDirectory } from '../lib/diagnose.js';
+import { GUIDE_STEPS, getGuideProgress, setOnboarded } from '../lib/onboarding.js';
+import { runRealLibrarySelfTest } from '../lib/selftest.js';
 
 const $ = (id) => document.getElementById(id);
 
 let folders = [];
 let rootName = '';
+let rootAuthorized = false; // v0.8.0（REQ-02）：引导第 ① 步的状态
+let cachedRootHandle = null; // v0.8.0（审计 P2-11）：点「重新授权」时不再 await IndexedDB
+
+/** v0.8.0（REQ-02）：渲染三步引导。选完目录后自动收起。 */
+async function renderGuide(force) {
+  const card = $('guide-card');
+  const list = $('guide-steps');
+  if (!card || !list) return;
+  const progress = await getGuideProgress(rootAuthorized);
+  if (!progress.visible && !force) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  list.innerHTML = '';
+  GUIDE_STEPS.forEach((step) => {
+    const li = document.createElement('li');
+    li.className = 'guide-step' + (progress.done[step.id] ? ' done' : '');
+    const mark = document.createElement('span');
+    mark.className = 'guide-mark';
+    mark.textContent = progress.done[step.id] ? '✓' : '○';
+    const title = document.createElement('b');
+    title.textContent = step.title;
+    const desc = document.createElement('span');
+    desc.className = 'muted tiny';
+    desc.textContent = step.desc;
+    li.appendChild(mark);
+    li.appendChild(title);
+    li.appendChild(desc);
+    list.appendChild(li);
+  });
+}
+
+/** v0.8.0（REQ-03）：失败话术与侧栏共用同一份判定，避免两处说法不一致 */
+function reasonOf(input = {}) {
+  return diagnose({
+    supported: typeof window !== 'undefined' && !!window.showDirectoryPicker,
+    // v0.8.0（审计 P1-2）：这页的按钮叫「选择目录」/「重新授权此目录」，话术要指得到
+    regrantLabel: '重新授权此目录',
+    pickLabel: '选择目录',
+    ...input,
+  });
+}
 
 function toast(text) {
   const t = $('toast');
@@ -45,47 +93,66 @@ async function sendMessage(message) {
 async function refreshRoot() {
   let handle = null;
   try {
-    handle = await getRootHandle();
+    // v0.8.0：冷启动第一次读句柄可能读不到（实测），重试后再判定，
+    // 否则会出现「明明授权过，页面却显示未授权」
+    handle = await getRootHandleWithRetry();
   } catch (err) {
     handle = null;
   }
   if (!handle) {
     $('root-path').textContent = '未授权';
     $('btn-regrant').hidden = true;
+    rootAuthorized = false;
+    await renderGuide();
+    // 冷启动窗口里这次可能读早了，后台补读到就自己纠正（REQ-02 的引导不会被误留着）
+    scheduleRootRecheck(refreshRoot);
     return false;
   }
+  cachedRootHandle = handle; // 给 regrant 用：点击后同步就能发出权限申请
   const state = await queryPermissionState(handle, 'readwrite');
   const name = handle.name || '（已授权）';
   $('btn-regrant').hidden = state === 'granted';
+  rootAuthorized = state === 'granted';
   if (state === 'granted') {
     $('root-path').textContent = `${name} · 权限有效`;
+    await renderGuide();
     return true;
   }
-  $('root-path').textContent =
-    state === 'prompt'
-      ? `${name} · 需要再确认一次授权（点「重新授权此目录」）`
-      : state === 'denied'
-        ? `${name} · 权限被拒绝，请重新选择目录`
-        : `${name} · 读不到权限状态（${state}）`;
+  // v0.8.0（REQ-03）：权限不正常时，路径后面直接说清是哪一种、下一步做什么
+  const info = reasonOf({ state, probe: await probeDirectory(handle) });
+  $('root-path').textContent = `${name} · ${info.title}`;
+  $('perm-note').textContent = info.next;
+  await renderGuide();
   return false;
 }
 
 /** 用已有句柄重新申请权限：必须在点击手势里调用 */
 async function regrant() {
-  let handle = null;
-  try {
-    handle = await getRootHandle();
-  } catch (err) {
-    handle = null;
+  // v0.8.0（审计 P2-11）：requestPermission 依赖「此刻还有用户手势」。
+  // 原来这里先 await 一次 IndexedDB 再申请，激活窗口可能被消耗掉；
+  // 改成优先用 refreshRoot 缓存的句柄，点击后同步就能发出申请（与侧栏 kickPermission 同思路）。
+  let handle = cachedRootHandle;
+  if (!handle) {
+    try {
+      handle = await getRootHandle();
+    } catch (err) {
+      handle = null;
+    }
   }
   if (!handle) {
-    toast('还没有选过目录，请点「选择目录」');
+    const info = reasonOf({ code: 'NO_ROOT' });
+    toast(`${info.title}：${info.next}`);
     return;
   }
   toast(`正在请求「${handle.name || '妙言库'}」的访问权限…`);
   const state = await requestPermissionNow(handle, 'readwrite');
   if (state !== 'granted') {
-    toast(state === 'denied' ? '权限被拒绝：请重新选择目录' : `权限仍未授予（${state}）`);
+    const info = reasonOf({
+      state: state === 'denied' ? 'denied' : '',
+      code: state === 'needgesture' ? 'NEED_CONFIRM' : 'PERMISSION_REQUIRED',
+      probe: await probeDirectory(handle),
+    });
+    toast(`${info.title}：${info.next}`);
     await refreshRoot();
     return;
   }
@@ -96,7 +163,8 @@ async function regrant() {
 
 async function pickRoot() {
   if (!window.showDirectoryPicker) {
-    toast('当前浏览器不支持文件系统访问 API（需要 Chrome 116+）');
+    const info = reasonOf({});
+    toast(`${info.title}：${info.next}`);
     return;
   }
   try {
@@ -106,11 +174,8 @@ async function pickRoot() {
     await loadFolders();
     toast('已授权：' + (handle.name || ''));
   } catch (err) {
-    if (err && err.name === 'AbortError') {
-      toast('已取消选择');
-      return;
-    }
-    toast('授权失败：' + (err && err.message));
+    const info = reasonOf({ code: 'PICK_FAILED', error: err });
+    toast(`${info.title}：${info.next}`);
   }
 }
 
@@ -119,8 +184,13 @@ async function clearRoot() {
   // 目录缓存里留着分类名，撤销授权后也不该继续留着
   await clearFolderTree();
   $('root-path').textContent = '未授权';
+  // v0.8.0（测试审计 P2）：撤销授权要把「已授权」这一认知一起清掉，
+  // 否则三步引导停在收起状态、缓存句柄还挂在模块上
+  cachedRootHandle = null;
+  rootAuthorized = false;
   folders = [];
   fillFolderSelect();
+  await renderGuide();
   toast('已清除授权');
 }
 
@@ -253,6 +323,51 @@ async function runDiag() {
   ].join('\n');
   $('diag-summary').textContent =
     `设置页读到 ${page.folders || 0} 个子目录，后台读到 ${(bgReport && bgReport.folders) || 0} 个`;
+}
+
+/** v0.8.0（REQ-01）：在真实妙言库里跑一轮「写盘 → 读回校验 → 清理」 */
+async function runSelfTest() {
+  const out = $('selftest-out');
+  const summary = $('selftest-summary');
+  if (!out || !summary) return;
+  out.hidden = false;
+  out.textContent = '正在真实库里写盘…（首次可能慢几秒）';
+  summary.textContent = '';
+  let handle = null;
+  try {
+    handle = await getRootHandle();
+  } catch (err) {
+    handle = null;
+  }
+  if (!handle) {
+    const info = reasonOf({ code: 'NO_ROOT' });
+    out.textContent = `${info.title}\n${info.next}`;
+    summary.textContent = '未执行';
+    toast(info.title);
+    return;
+  }
+  // 自检要真写文件，权限必须先确认
+  const state = await queryPermissionState(handle, 'readwrite');
+  if (state !== 'granted') {
+    const info = reasonOf({ state, probe: await probeDirectory(handle) });
+    out.textContent = `${info.title}\n${info.next}`;
+    summary.textContent = '未执行';
+    toast(info.title);
+    return;
+  }
+  let res = null;
+  try {
+    res = await runRealLibrarySelfTest(handle);
+  } catch (err) {
+    out.textContent = `自检出错：${(err && err.name) || 'Error'} ${(err && err.message) || err}`;
+    summary.textContent = '失败';
+    return;
+  }
+  const lines = res.steps.map((s) => `${s.ok ? '✓' : '✗'} ${s.name} —— ${s.detail}`);
+  lines.push('', `耗时 ${res.ms} ms；清理：${res.cleanup}`);
+  out.textContent = lines.join('\n');
+  summary.textContent = res.ok ? '全部通过' : '有步骤失败';
+  toast(res.ok ? '真实库写盘自检通过' : '自检有步骤失败');
 }
 
 /** 列出当前保留的可选主机权限（只为下载跨站图片而授予的那些站点） */
@@ -389,6 +504,10 @@ function bind() {
   $('btn-regrant').addEventListener('click', regrant);
   $('btn-clear').addEventListener('click', clearRoot);
   $('btn-diag').addEventListener('click', runDiag);
+  const btnSelfTest = $('btn-selftest');
+  if (btnSelfTest) {
+    btnSelfTest.addEventListener('click', runSelfTest);
+  }
   $('btn-refresh-folders').addEventListener('click', async () => {
     await loadFolders();
     toast('目录列表已刷新');
@@ -473,6 +592,24 @@ function bind() {
       toast('已清空排除名单');
     });
   }
+
+  // v0.8.0（REQ-02）：三步引导
+  const btnGuideDismiss = $('btn-guide-dismiss');
+  if (btnGuideDismiss) {
+    btnGuideDismiss.addEventListener('click', async () => {
+      await setOnboarded(true);
+      await renderGuide();
+      toast('好的，以后不再提示');
+    });
+  }
+  const btnGuideShow = $('btn-guide-show');
+  if (btnGuideShow) {
+    btnGuideShow.addEventListener('click', async () => {
+      await renderGuide(true);
+      const card = $('guide-card');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
 }
 
 (async function init() {
@@ -481,6 +618,16 @@ function bind() {
   await loadSettings();
   await loadOrigins();
   await loadArchiveConfig();
+  // v0.8.0（REQ-02）：引导（refreshRoot 里已经渲染过一次，这里补一次以覆盖设置变化）
+  await renderGuide();
   // 目录列表稍后刷新（枚举 iCloud 目录可能要一两秒，别让整页等它）
   loadFolders().catch(() => {});
 })();
+
+// 测试钩子：e2e 需要断言引导的显隐规则，而设置页的按钮没法在无头浏览器里点。
+// 只在扩展页（设置页）里存在，网页上永远拿不到。
+window.__myClipOptions = {
+  renderGuide,
+  runSelfTest,
+  refreshRoot,
+};

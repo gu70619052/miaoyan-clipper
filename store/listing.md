@@ -184,6 +184,28 @@ Chrome 商店要求：
 
 ## 7. 版本说明（每个版本都要写）
 
+### 0.8.0
+
+```
+剪藏数据完整性与新手引导：
+· 修复表格内容丢失：单元格内容被包在 <p> / <span> 里时（微信公众号、企业后台、
+  富文本编辑器很常见），剪藏后表格结构还在、文字却全空。现在文字会保留。
+· 首次安装会打开设置页给出三步引导（选一次妙言库目录 → 点地址栏旁的图标 →
+  选分类保存），完成第一步后自动收起，设置页底部可随时「再看一次」
+· 目录授权失败时给出具体原因和下一步：目录被移动或改名、iCloud 未登录或还没
+  下载完、选的不是妙言库目录、权限被拒绝、目录过大读取超时——不再只说「失败」
+· 页内浮层识别完整篇后可直接「改成框选 / 改成截图」，不用取消再走右键菜单；
+  切走后还能「↩ 回到刚才那篇」找回原来识别到的正文范围
+· 设置页新增「在真实库里跑一次自检」：在你的妙言库里建临时目录，写附件、写笔记、
+  读回来逐条核对格式（标题、来源、/i/ 附件引用、文件名合法字符），跑完自动删除，
+  不留任何残留
+· 修复冷启动误报「未授权」：刚打开侧栏或设置页时偶发读不到已授权的目录句柄，
+  现在会短暂重试并在后台补读自动纠正，不会让你白点一次「重新授权」
+· 权限、数据使用与隐私做法没有任何变化：仍然只有 activeTab / scripting / tabs /
+  storage / contextMenus / sidePanel，安装时不申请网站访问权；唯一的对外请求仍然
+  只是下载正文里的图片；不上传、不共享、不出售任何数据
+```
+
 ### 0.7.1
 
 ```
@@ -279,10 +301,10 @@ src/
 
 ```bash
 cd output/miaoyan-clipper
-zip -r ../miaoyan-clipper-0.7.1-store.zip \
+zip -r ../miaoyan-clipper-0.8.0-store.zip \
   manifest.json README.md PRIVACY.md icons src \
-  -x 'icons/make_icons.py'
+  -x 'icons/make_icons.py' -x '*.DS_Store'
 ```
 
-已打好的包：`output/miaoyan-clipper-0.7.1-store.zip`（37 文件，压缩后约 229 KB，`manifest.json` 在根目录；体积主要是本地打包的 Defuddle 350 KB）。
+已打好的包：`output/miaoyan-clipper-0.8.0-store.zip`（`manifest.json` 在根目录；体积主要是本地打包的 Defuddle 350 KB）。
 （`test/audit/static/miaoyan-clipper-0.3.2-store.zip` 是 0.3.2 时期的旧包，别用。）

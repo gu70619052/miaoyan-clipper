@@ -10,6 +10,8 @@
  */
 import {
   getRootHandle,
+  getRootHandleWithRetry,
+  scheduleRootRecheck,
   saveRootHandle,
   ensurePermission,
   queryPermissionState,
@@ -26,6 +28,8 @@ import {
   requestOriginPermissions,
   pendingImageOrigins,
 } from '../lib/permissions.js';
+import { diagnose, probeDirectory } from '../lib/diagnose.js';
+import { GUIDE_STEPS, getGuideProgress } from '../lib/onboarding.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -43,6 +47,8 @@ const el = {
   btnClipCurrent: $('btn-clip-current'),
   btnClipCurrent2: $('btn-clip-current-2'),
   authHint: $('auth-hint'),
+  // v0.8.0：授权失败原因（REQ-03）
+  authReason: $('auth-reason'),
   draftKind: $('draft-kind'),
   draftSource: $('draft-source'),
   draftMeta: $('draft-meta'),
@@ -64,6 +70,8 @@ const el = {
   wikilinkSearch: $('wikilink-search'),
   wikilinkList: $('wikilink-list'),
   wikilinkEmpty: $('wikilink-empty'),
+  // v0.8.0：首次安装引导（REQ-02）
+  guideSteps: $('panel-guide-steps'),
 };
 
 let currentDraft = null;
@@ -131,48 +139,109 @@ function sendMessage(message) {
 }
 
 // ---------------------------------------------------------------- 授权
+//
+// v0.8.0（REQ-03）：授权/失败文案统一由 lib/diagnose.js 产出。
+// 面板和设置页共用同一份判定，避免出现「面板说 A、设置页说 B」。
 
+function copyFor(input) {
+  return diagnose({
+    supported: typeof window !== 'undefined' && !!window.showDirectoryPicker,
+    // v0.8.0（审计 P1-2）：话术里点名的按钮，必须是这一页上真的那颗
+    regrantLabel: pendingReauthor ? '授权并保存（一次完成）' : '重新授权此目录（推荐）',
+    pickLabel: '选择妙言库目录',
+    ...input,
+  });
+}
+
+/**
+ * 四种粗状态的解释（句柄缺失 / 待确认 / 被拒绝 / 读不到状态）。
+ * 用 getter 而不是常量：话术里要点名「授权并保存（一次完成）」还是
+ * 「重新授权此目录（推荐）」，取决于此刻有没有待重放的草稿 ——
+ * 模块求值时 pendingReauthor 还是 null，写成常量就永远只会说后者。
+ */
 const AUTH_COPY = {
-  none: {
-    title: '先授权妙言笔记库',
-    desc: '妙言没有开放接口，本扩展通过 Chrome 的文件系统权限直接往你的妙言库目录里写 Markdown。授权一次即可长期有效，笔记不会离开你的电脑。',
-    hint: '默认位置：iCloud › 妙言 › Documents（也可以选任意目录）',
-  },
-  prompt: {
-    title: '目录还需要你确认一次',
-    desc: '妙言库目录的句柄还在（上方的目录名就是它），但 Chrome 把这次授权退回了「待确认」——浏览器重启、扩展重载或 iCloud 目录重新挂载后都会这样。点一下「授权并保存」即可，不用重新找目录。',
-    hint: '点按钮后 Chrome 会弹一次确认框，选「允许」即可继续保存（这次会连着把刚才那篇一起存进去）。',
-  },
-  denied: {
-    title: '目录权限被拒绝了',
-    desc: 'Chrome 记录了对这个目录的拒绝。可以点「选择妙言库目录」重新选一次，或者在 chrome://extensions 里移除重装本扩展后再授权。',
-    hint: '如果重新选目录还是失败，请把设置页「运行诊断」的输出发出来。',
-  },
-  unknown: {
-    title: '读不到目录权限状态',
-    desc: '句柄还在，但当前无法查询权限（浏览器或系统层面暂时不可用）。可以先点「重新授权此目录」；不行就重新选择目录。',
-    hint: '默认位置：iCloud › 妙言 › Documents',
-  },
+  get none() { return copyFor({ code: 'NO_ROOT' }); },
+  get prompt() { return copyFor({ state: 'prompt' }); },
+  get denied() { return copyFor({ state: 'denied' }); },
+  get unknown() { return copyFor({ state: 'unknown' }); },
 };
 
-function showAuthCard(state) {
-  const copy = AUTH_COPY[state] || AUTH_COPY.unknown;
+function renderAuthCard(info) {
   if (el.btnRegrant) {
     el.btnRegrant.textContent = pendingReauthor ? '授权并保存（一次完成）' : '重新授权此目录（推荐）';
   }
-  el.authTitle.textContent = copy.title;
-  el.authDesc.textContent = copy.desc;
-  el.authHint.textContent = copy.hint;
-  el.btnRegrant.hidden = state === 'none';
-  el.btnPickRoot.classList.toggle('primary', state === 'none');
-  el.btnPickRoot.classList.toggle('ghost', state !== 'none');
+  el.authTitle.textContent = info.title;
+  el.authDesc.textContent = info.desc;
+  el.authHint.textContent = info.next;
+  if (el.authReason) {
+    // v0.8.0（审计 P2-1）：这颗只写 DOM 属性给测试和 devtools 定位，永远不显示给用户，
+    // 否则首屏会露出 NO_ROOT / STALE_HANDLE 这类英文枚举
+    el.authReason.hidden = true;
+    el.authReason.textContent = info.reason;
+  }
+  const wantRegrant = info.action === 'regrant';
+  el.btnRegrant.hidden = !wantRegrant;
+  el.btnPickRoot.classList.toggle('primary', !wantRegrant);
+  el.btnPickRoot.classList.toggle('ghost', wantRegrant);
   el.authCard.hidden = false;
+}
+
+/**
+ * @param {string} state 'none' | 'prompt' | 'denied' | 'unknown'
+ * @param {object} extra 额外的证据（probe 结果、原始错误、粗分类 code）
+ */
+function showAuthCard(state, extra = {}) {
+  const info = state === 'none'
+    ? copyFor({ code: 'NO_ROOT', ...extra })
+    : copyFor({ state, ...extra });
+  renderAuthCard(info);
+}
+
+/**  denied / unknown 才值得真的去碰一次目录（prompt 的答案已经确定，别白跑一趟） */
+async function diagnoseNonGrantedState(state) {
+  if (state !== 'denied' && state !== 'unknown') return null;
+  return copyFor({ state, probe: await probeDirectory(rootHandle) });
+}
+
+/**
+ * v0.8.0（REQ-02）：侧栏里的三步引导。
+ * 只在「还没授权目录」时出现 —— 选完目录就自动消失，不再打扰。
+ */
+async function renderPanelGuide(rootAuthorized) {
+  const list = el.guideSteps;
+  if (!list) return;
+  const progress = await getGuideProgress(rootAuthorized);
+  if (!progress.visible) {
+    list.hidden = true;
+    list.innerHTML = '';
+    return;
+  }
+  list.hidden = false;
+  list.innerHTML = '';
+  GUIDE_STEPS.forEach((step) => {
+    const li = document.createElement('li');
+    li.className = 'guide-step' + (progress.done[step.id] ? ' done' : '');
+    const mark = document.createElement('span');
+    mark.className = 'guide-mark';
+    mark.textContent = progress.done[step.id] ? '✓' : '○';
+    const title = document.createElement('b');
+    title.textContent = step.title;
+    const desc = document.createElement('span');
+    desc.className = 'muted tiny';
+    desc.textContent = step.desc;
+    li.appendChild(mark);
+    li.appendChild(title);
+    li.appendChild(desc);
+    list.appendChild(li);
+  });
 }
 
 async function refreshRoot() {
   let handle = null;
   try {
-    handle = await getRootHandle();
+    // v0.8.0：冷启动第一次读句柄可能读不到（实测），重试后再判定，
+    // 否则会出现「明明授权过，页面却显示未授权」
+    handle = await getRootHandleWithRetry();
   } catch (err) {
     handle = null;
   }
@@ -183,6 +252,9 @@ async function refreshRoot() {
     showAuthCard('none');
     el.emptyCard.hidden = true;
     el.draftCard.hidden = true;
+    await renderPanelGuide(false);
+    // 冷启动窗口里这次可能读早了，后台补读到就自己纠正
+    scheduleRootRecheck(refreshRoot);
     return false;
   }
   rootHandle = handle;
@@ -192,6 +264,7 @@ async function refreshRoot() {
     el.rootChip.textContent = rootName || '已授权';
     el.rootChip.classList.remove('warn');
     el.authCard.hidden = true;
+    await renderPanelGuide(true);
     return true;
   }
   el.rootChip.textContent = state === 'denied' ? '权限被拒绝' : '待确认授权';
@@ -199,16 +272,20 @@ async function refreshRoot() {
   // 权限状态不是 granted 时不再抢占界面：Chrome 的状态有时滞后，真正的判据是「能不能写」。
   // 只有「权限被拒绝」才直接摆出授权卡；待确认的情况留到保存那一刻再申请，草稿照常可编辑。
   if (state === 'denied') {
-    showAuthCard('denied');
+    const info = (await diagnoseNonGrantedState(state)) || AUTH_COPY.denied;
+    renderAuthCard(info);
     el.emptyCard.hidden = true;
     el.draftCard.hidden = true;
+    setStatus(`${info.title}：${info.next}`, 'err');
   } else {
     el.authCard.hidden = true;
+    setStatus(
+      state === 'unknown'
+        ? `${AUTH_COPY.unknown.title}：${AUTH_COPY.unknown.next}`
+        : '目录授权待确认：保存时会请求一次授权',
+      'err',
+    );
   }
-  setStatus(
-    state === 'denied' ? '目录权限被拒绝：请重新选择目录' : '目录授权待确认：保存时会请求一次授权',
-    'err',
-  );
   return false;
 }
 
@@ -221,7 +298,8 @@ async function regrant() {
   // 不必先 await 一次 IndexedDB（await 会把「用户激活」拖到过期）。
   const handle = rootHandle || (await getRootHandle().catch(() => null));
   if (!handle) {
-    setStatus('还没有选过目录，请点「选择妙言库目录」', 'err');
+    renderAuthCard(AUTH_COPY.none);
+    setStatus(AUTH_COPY.none.next, 'err');
     return;
   }
   el.btnRegrant.disabled = true;
@@ -230,15 +308,14 @@ async function regrant() {
   const state = perm ? await perm : await requestPermissionNow(handle, 'readwrite');
   el.btnRegrant.disabled = false;
   if (state !== 'granted') {
-    setStatus(
-      state === 'needgesture'
-        ? '浏览器要求必须在点击时立刻授权：请再点一次「授权并保存」'
-        : state === 'denied'
-          ? '权限被拒绝：可以点「选择妙言库目录」重新授权'
-          : `权限仍未授予（${state}）`,
-      'err',
-    );
-    await refreshRoot();
+    // v0.8.0（REQ-03）：不再只说「权限仍未授予」，而是说清是哪一种、下一步点哪里
+    const info = copyFor({
+      state: state === 'denied' ? 'denied' : '',
+      code: state === 'needgesture' ? 'NEED_CONFIRM' : 'PERMISSION_REQUIRED',
+      probe: await probeDirectory(handle),
+    });
+    renderAuthCard(info);
+    setStatus(`${info.title}：${info.next}`, 'err');
     return;
   }
   setStatus('已重新授权，可以保存了', 'ok');
@@ -267,13 +344,41 @@ async function flushPending(permissionPromise) {
     el.emptyCard.hidden = false;
     el.markdown.value = '';
   } else {
-    setSaveStatus(`保存失败：${(res && res.error) || '未知错误'}`, 'err');
+    reportSaveFailure(res, payload);
   }
+}
+
+/**
+ * v0.8.0（REQ-03）：把一次保存失败讲明白。
+ * 返回用的文案与设置页一致（都出自 lib/diagnose.js）。
+ */
+async function reportSaveFailure(res, payload) {
+  const raw = (res && res.error) || '';
+  const code = (res && res.code) || '';
+  // 只有「说不清原因」的失败才值得真的去碰一次目录（多一次枚举，几毫秒到几百毫秒）
+  const needProbe = !code || code === 'LIST_FAILED' || code === 'TARGET_UNAVAILABLE' ||
+    code === 'PERMISSION_REQUIRED' || code === 'NEED_CONFIRM' || code === 'NO_ROOT';
+  const probe = needProbe && rootHandle ? await probeDirectory(rootHandle) : null;
+  const info = copyFor({
+    code,
+    state: (res && res.state) || '',
+    probe,
+    error: res && res.rawError ? res.rawError : null,
+  });
+  const line = `${info.title}——${info.next}`;
+  setSaveStatus(line, 'err');
+  setStatus(line, 'err');
+  if (payload) pendingReauthor = payload;
+  if (info.action === 'regrant' || info.action === 'pick') {
+    renderAuthCard(info);
+  }
+  return info;
 }
 
 async function pickRoot() {
   if (!window.showDirectoryPicker) {
-    setSaveStatus('当前浏览器不支持文件系统访问 API（需要 Chrome 116+）', 'err');
+    const info = copyFor({});
+    setSaveStatus(`${info.title}——${info.next}`, 'err');
     return;
   }
   try {
@@ -286,11 +391,8 @@ async function pickRoot() {
     await loadDraft();
     await flushPending();
   } catch (err) {
-    if (err && err.name === 'AbortError') {
-      setStatus('已取消选择', 'info');
-      return;
-    }
-    setStatus(`授权失败：${err && err.message}`, 'err');
+    const info = copyFor({ code: 'PICK_FAILED', error: err });
+    setStatus(`${info.title}——${info.next}`, info.reason === 'ABORTED' ? 'info' : 'err');
   }
 }
 
@@ -748,19 +850,8 @@ async function save() {
   }
   $('btn-save').disabled = false;
   if (!res || !res.ok) {
-    const msg = (res && res.error) || '未知错误';
-    setSaveStatus(`保存失败：${msg}`, 'err');
-    setStatus(`保存失败：${msg}`, 'err');
-    if (res && (res.code === 'PERMISSION_REQUIRED' || res.code === 'NEED_CONFIRM' || res.code === 'NO_ROOT')) {
-      pendingReauthor = payload;
-      showAuthCard(res.code === 'NO_ROOT' ? 'none' : 'prompt');
-      setSaveStatus(
-        res.code === 'NO_ROOT'
-          ? '还没有授权妙言库目录，请点上方「选择妙言库目录」'
-          : '目录授权需要确认一次：点上方「重新授权此目录（推荐）」，确认后会自动接着保存',
-        'err',
-      );
-    }
+    // v0.8.0（REQ-03）：说清是哪一种失败、下一步点哪里
+    await reportSaveFailure(res, payload);
     return;
   }
   const where = res.folder ? `${res.folder}/${res.fileName}` : res.fileName;
@@ -866,13 +957,15 @@ async function handlePendingSave(req) {
   }
   if (preState !== 'granted' && preState !== 'unknown') {
     pendingReauthor = payload;
-    await refreshRoot();
-    showAuthCard('prompt');
-    setSaveStatus('需要先确认一次目录授权：点上面「授权并保存」，确认后会自动接着保存', 'err');
+    const info = copyFor({ state: preState, code: 'PERMISSION_REQUIRED' });
+    renderAuthCard(info);
+    const line = `${info.title}——${info.next}`;
+    setSaveStatus(line, 'err');
+    setStatus(line, 'err');
     await chrome.storage.session.set({
       lastSaveResult: {
         ok: false,
-        error: '请在侧栏点一次「授权并保存」，确认后会自动保存',
+        error: info.next,
         fileName: '',
         folder: payload.folder,
         path: '',
@@ -884,17 +977,14 @@ async function handlePendingSave(req) {
 
   setSaveStatus('正在保存（侧栏代存）…', 'info');
   const res = await writeDraft(payload, { allowFallback: false });
-  if (res && !res.ok && (res.code === 'PERMISSION_REQUIRED' || res.code === 'NO_ROOT')) {
+  if (res && !res.ok && (res.code === 'PERMISSION_REQUIRED' || res.code === 'NEED_CONFIRM' || res.code === 'NO_ROOT')) {
     // 代存也拿不到权限（这里没有用户手势，Chrome 不会弹授权框）：
-    // 记下这次保存，等用户点「重新授权此目录」后自动续存
-    pendingReauthor = payload;
-    await refreshRoot();
-    showAuthCard('prompt');
-    setSaveStatus('目录授权需要确认一次：点上面「重新授权此目录」，确认后会自动接着保存', 'err');
+    // 记下这次保存，等用户点「授权并保存」后自动续存
+    const info = await reportSaveFailure(res, payload);
     await chrome.storage.session.set({
       lastSaveResult: {
         ok: false,
-        error: '请在侧栏点一次「重新授权此目录」，确认后会自动保存',
+        error: info.next,
         fileName: '',
         folder: payload.folder,
         path: '',
@@ -925,7 +1015,8 @@ async function handlePendingSave(req) {
     setStatus(`已保存：${where}${imgNote}`, 'ok');
     await sendMessage({ type: 'CLEAR_DRAFT' });
   } else {
-    setSaveStatus(`保存失败：${(res && res.error) || '未知错误'}`, 'err');
+    // 代存失败但不是权限问题（磁盘满、目录被锁、枚举失败…）：同样要说清下一步
+    await reportSaveFailure(res, null);
   }
 }
 
@@ -1010,6 +1101,12 @@ function bindEvents() {
 window.__myClipPanel = {
   kickPermission,
   showAuthCard,
+  renderAuthCard,
+  copyFor,
+  diagnose,
+  probeDirectory,
+  renderPanelGuide,
+  getGuideProgress,
   AUTH_COPY,
   getPending: () => pendingReauthor,
   setPending: (v) => {

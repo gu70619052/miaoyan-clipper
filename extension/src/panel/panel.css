@@ -135,6 +135,39 @@ main {
 .guide li { margin-bottom: 5px; }
 .guide b { color: var(--text); }
 
+/* v0.8.0：首次安装引导（REQ-02） */
+.guide-steps {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.guide-step {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 1px 9px;
+  align-items: start;
+  padding: 8px 10px;
+  margin-bottom: 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.guide-step .guide-mark {
+  grid-row: span 2;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  font-weight: 700;
+}
+.guide-step.done { background: var(--accent-soft); border-color: var(--accent); }
+.guide-step.done .guide-mark { background: var(--accent); color: #fff; }
+.guide-step b { color: var(--text); font-size: 13px; }
+.guide-step .muted { grid-column: 2; }
+
 .draft-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 
 /* 面板里的草稿不是当前页面的（上一篇）时的提示条 */

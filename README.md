@@ -4,18 +4,19 @@
 
 ---
 
-## 一、当前状态（2026-11-24）
+## 一、当前状态（2026-11-29）
 
 | 项目 | 状态 |
 | --- | --- |
 | 扩展源码（可加载） | `output/miaoyan-clipper/` ✅ |
-| 端到端测试 | `output/miaoyan-clipper/test/e2e.mjs`，**113/113 断言通过** ✅ |
+| 端到端测试 | `output/miaoyan-clipper/test/e2e.mjs`，**151/151 断言通过** ✅（另有正式包冒烟 `smoke-real.mjs` 7/7、真实 iCloud 库写盘校验 `real-library-check.mjs` 10/10、17 个真实站点正文回归 `real-compare.mjs` 200 条断言） |
 | 完整审计（7 个子 agent） | `output/miaoyan-clipper/test/audit/`：186 条用例矩阵 + 4 份专项报告 + 独立复核，**汇总见 `audit/SUMMARY.md`** ✅ |
 | 界面截图 | `output/miaoyan-clipper/test/screenshots/`（7 张，含 `06-全文范围框.png`、`07-无语义类名-默认框.png`）✅ |
-| 真实妙言库写入 | ⚠️ 需你手动授权一次目录（自动化测试用 OPFS 根句柄替代，代码路径完全相同） |
-| Chrome 应用商店上架 | 🟢 **v0.7.0 已过审上线**（2026-11-25 查询 `publishedItemRevisionStatus` = `PUBLISHED`、0.7.0 @ 100%）；**v0.7.1 已打包待提交**（商店同一时间只收一个待审版本，v0.7.0 出结果后即可提交）；商店页：<https://chromewebstore.google.com/detail/妙言剪藏/pbdpebhchbkgmgdgdehnoppglilakiaj>；审核结果由 launchd 每 2 小时检查并通过 QQ 通知（见第九节） |
+| 需求池（待评估的新想法） | ✅ 妙言库内 `需求/妙言剪藏.md`（`~/Library/Mobile Documents/iCloud~com~tw93~miaoyan/Documents/需求/妙言剪藏.md`）：17 条功能需求（REQ-01…REQ-17）+ 5 条流程待办（CHK-01…CHK-05），按 P0–P3 排优先级，附「评估记录」表。**迭代约定：新想法先进这个文件登记 → 用户评估拍板 → 才进开发；实现完从池里移除并写进本文档的版本记录** |
+| 真实妙言库写入 | ✅ REQ-01 已补上两条自动化路径：① `test/real-library-check.mjs` 直接往真实 iCloud 库写笔记与 `i/` 附件，再用妙言自己的 `miao list` / `miao cat` 读回逐条核对（10/10 通过）；② 设置页「在真实库里跑一次自检」（`src/lib/selftest.js`）走扩展真实的 File System Access 写盘路径，跑完删干净。唯一无法自动化的是**第一次授权目录**（Chrome 安全要求必须人来点） |
+| Chrome 应用商店上架 | 🟢 **v0.7.1 已过审上线**（2026-11-29 查询 `publishedItemRevisionStatus` = `PUBLISHED`、0.7.1 @ 100%）；**v0.8.0 本轮待提交**（商店同一时间只收一个待审版本）；商店页：<https://chromewebstore.google.com/detail/妙言剪藏/pbdpebhchbkgmgdgdehnoppglilakiaj>；审核结果由 launchd 每 2 小时检查并通过 QQ 通知（见第九节） |
 | GitHub 仓库（源码 + 隐私政策托管） | ✅ <https://github.com/gu70619052/miaoyan-clipper>（公开仓库，Pages 已 built；含 `extension/` 源码、`scripts/` 自动发版与审核监控、`store/` 上架文案与素材、`test/` 监控脚本测试）；Release：<https://github.com/gu70619052/miaoyan-clipper/releases> |
-| 版本 | **v0.7.1**（首次体验修复：点图标立刻有反应、授权后第一次保存就能存进去）；线上现行 v0.7.0 |
+| 版本 | **v0.8.0**（表格不再丢内容 + 首次安装三步引导 + 授权失败说清原因 + 浮层内换剪藏方式 + 真实库写盘自检）；线上现行 v0.7.1 |
 
 ---
 
@@ -172,15 +173,19 @@ node e2e.mjs         # 或 npm test
 | N | v0.4.0 截图剪藏端到端（无授权时给可读提示、截屏→框选→JPEG 草稿、截图附件写入 `i/`） | 3/3 |
 | O | v0.5.0 交互优化（三个快捷键已注册、点图标发起剪藏出范围框、面板「剪藏当前页面」按钮、保存后浮层自动关闭、提示条带「继续剪藏」、✓ 角标、标签记忆与预填、上一篇文章提示条） | 9/9 |
 | P | v0.6.0 权限最小化（正式包无 `host_permissions`/`content_scripts`、权限工具函数 pattern 归一与同源免申请、设置页权限卡片可撤销） | 3/3 |
-| Q | v0.7.0 新能力（五种数学写法、Defuddle 已加载、`useAsync:false` 且 fetch 零调用、引擎开关两条路径、随机类名页自研兜底、归档规则纯函数、设置页规则表、面板自动归档、插入双链、KaTeX 块级公式、带 `$` 的公式退回代码块、`<` 还原成 `\lt`、库根目录规则有效且裸后缀不劫持全站） | 19/19 |
+| Q | v0.7.0 新能力（五种数学写法、Defuddle 已加载、`useAsync:false` 且 fetch 零调用、引擎开关两条路径、随机类名页自研兜底、归档规则纯函数、设置页规则表、面板自动归档、插入双链、KaTeX 块级公式、带 `$` 的公式退回代码块、`<` 还原成 `\lt`、库根目录规则有效且裸后缀不劫持全站） | 18/18 |
 | R | v0.7.1 首次体验（授权请求在点击时立刻发起、授权卡引导「一次授权并保存」、后台提示显示在状态条、点图标先开侧栏再识别、识别完给出「下一步」提示） | 5/5 |
+| S | v0.8.0 表格完整性（微信式 `td>p>span>strong` 嵌套保留、**每张表输出列数 == 源 DOM 的 td+th 列数**、多段落单元格合并、`<br>` 两侧文字、粗体与链接保留、真空单元格保持空、单元格内竖线转义、反斜杠结尾、行内代码含裸竖线、格子里的隐藏文字不漏进正文） | 11/11 |
+| T | v0.8.0 本轮需求端到端（引导判定链、**扩展自己打开引导页**、真实剪藏/保存打点、撤销授权后引导回来、设置页引导卡与「再看一次」、侧栏引导、**12 种失败原因逐条对上 reason+action**、真实库自检七步且无残留、**点设置页那颗自检按钮**、未授权时自检给话术、模式切换四条路径与标题标签恢复、冷启动自愈与定时器不叠加） | 23/23 |
+| V | v0.8.0 模式切换（另起 `<all_urls>` 副本 + 独立 Chrome：范围框→改成截图、截图→回到刚才那篇、**切回后遮罩必须撤掉**、**遮罩里那颗返回按钮要可见可点**） | 4/4 |
+| T | v0.8.0 本轮需求（引导三步显隐规则与打点、设置页引导卡与「再看一次」、侧栏引导、授权失败 8 种原因可区分、真实库写盘自检七步且不留残留、结果卡切框选并保留上一篇、「↩ 回到刚才那篇」恢复） | 7/7 |
 
 **D1 真实站点回归**（A1 的验收环节，见 8k.3）：
 
 ```bash
 cd output/miaoyan-clipper/test
 node real-fetch.mjs      # 抓 17 个真实文章页到 site-real/（需联网；HTML 不进 git/商店包）
-node real-compare.mjs    # 新旧正文引擎对照表，明细写 real-compare.json
+node real-compare.mjs    # 真实站点正文回归：**200 条断言**（引擎/容器/字数下界/必含短语/噪声不得混入），明细写 real-compare.json
 ```
 
 另有**审核监控脚本**的独立测试（不联网、不发真 QQ）：
@@ -727,7 +732,7 @@ Defuddle 有个 `useAsync` 选项（**默认 true**），打开后它会把页�
 
 按你定的验收口径，抓了 **17 个真实文章页**存成离线 fixture（`test/site-real/`，
 `node test/real-fetch.mjs` 可重抓；这些 HTML 是第三方内容，不进 git、不进商店包），
-用 `node test/real-compare.mjs` 跑新旧两套识别对照，结果存 `test/real-compare.json`。
+用 `node test/real-compare.mjs` 跑真实站点回归：期望表 `test/real-compare.expected.json` 里逐页写死「该用哪个引擎、容器是哪个、正文至少多少字、必须出现哪几句、哪些噪声不许混进来」，任何一条不满足就 exit 1（不是只打印对照表）。
 
 实测暴露了第一版交叉校验的错误做法：原本「Defuddle 选中 `<body>` 就一律换回自研」太粗暴 ——
 css-tricks 上 Defuddle 选 `div.article-content`（32992 字，正确），自研只选到文章里的
@@ -763,7 +768,14 @@ HTML 文档里的 `<math>` 属于 MathML 命名空间，`el.tagName` 返回**小
 新增 Q 组 19 项覆盖：五种数学写法、Defuddle 已加载、`useAsync:false` + fetch 零调用、
 引擎开关两条路径、随机类名页兜底、归档规则纯函数、设置页规则表、面板自动归档、插入双链，
 以及审计后补的 4 项（KaTeX 块级、带 `$` 的公式退回代码块、`<` 还原成 `\lt`、库根目录规则 + 裸后缀不劫持全站）。
-`node test/real-compare.mjs` → 17 个真实页面仍全部采用 Defuddle 容器，自研兜底 0 个。
+`node test/real-compare.mjs` → 17 个夹具（**实际只有 14 个不同页面**，其中三对是同一篇的重复抓取）全部采用 Defuddle 容器，自研兜底 0 个；v0.8.0 起这个脚本是断言式的，200 条全绿。
+
+跑出来的两条**内容缺失**没有擅自修，已按池子流程登记为待评估（属取舍，不是纯 bug）：
+
+- **REQ-19（P1）**：折叠块 `<details>` 里的内容被整块跳过。CSS-Tricks 那页容器 32992 字，剪藏只剩 6479 字（33 个未展开的 `details`，含全部 Key Terms 定义）。「所见即所剪」有道理，但文档站把定义放在折叠里，用户预期是收进笔记 —— 三种做法（全展开 / 只展开正文容器内的 / 做成设置项）写在池子里等你拍板。
+- **REQ-20（P3）**：v2ex 型页面楼主后加的「补充内容」（`.subtle`，约 190 字）被 Defuddle 排除在正文容器之外。
+
+回归表里这两条各挂了一个 `knownIssue.expectMinMdLen`（20000 / 240），修好后脚本会主动喊话要求上调下界，不会悄悄留着。
 
 ### 8k.5.1 子 agent 审计：2 个 P1 + 14 个 P2，修完再发
 
@@ -857,6 +869,103 @@ v0.7.1 **只改了代码与测试，尚未提交商店审核**：v0.7.0 还在 P
 商店同一时间只收一个待审版本，所以等 v0.7.0 出结果后再发 v0.7.1。
 
 ---
+
+## 八m、v0.8.0 需求池首轮迭代：五条标「做」的需求全部落地（2026-11-29）
+
+### 8m.1 本轮范围怎么定的
+
+这是需求池机制建立后第一轮按池子开发的迭代。池文件 `~/Library/Mobile Documents/iCloud~com~tw93~miaoyan/Documents/需求/妙言剪藏.md` 里「决定」列标 **做** 的共 5 条，本轮只做这 5 条，`REQ-05` 及以后仍是「待评估」，没动：
+
+| 编号 | 优先级 | 标题 | 验收口径（池里原文） |
+| --- | --- | --- | --- |
+| REQ-18 | P0 | 表格单元格内容被清空 | 微信公众号那篇 27 张表 / 203 个单元格不再丢内容 |
+| REQ-01 | P0 | 真实妙言库写入的自动化验证 | 在真实库上跑「剪藏 → 写盘 → 读回校验 → 清理」 |
+| REQ-02 | P1 | 首次安装引导 | 全新 profile 安装 → 能看到引导 → 选完目录 → 引导消失 |
+| REQ-03 | P1 | 授权失败直说原因 | 断开 iCloud 或选错目录 → 给出可执行的下一步，而不是一句「失败」 |
+| REQ-04 | P1 | 浮层内直接换剪藏方式 | 整篇识别后点「改成框选」→ 直接进入框选状态 |
+
+### 8m.2 REQ-18：表格结构还在、内容全空（真实数据丢失）
+
+**根因**：`src/content/converter.js` 的 `cellText()` 为了把单元格压成一行，写了
+
+```
+clone.querySelectorAll('p, div, br').forEach((n) => { n.replaceWith(document.createTextNode(' ')); });
+```
+
+`replaceWith(文本节点)` 会把 `<p>` **连同里面的所有文字一起**换成一个空格。微信公众号、企业后台、富文本编辑器的表格习惯把内容包在 `td > p > span > strong > span` 里，于是整格内容消失；而我们的测试夹具 `test/site/index.html` 写的是 `<td>title</td>` 纯文本，匹配不到 `p, div`，所以 113 项断言全绿也照样漏。
+
+**实测影响面**（可复算：`node test/cell-loss-count.mjs`，2026-11-29 跑）：用户报的那篇 203 个单元格 **203 个全空**（探针 `test/probe-celltext.mjs`）；17 个真实站点夹具里 document 级共 **573 个单元格，其中 284 个有文字，旧实现清空 201 个、新实现清空 0 个**（github-miaoyan 81/83、v2ex-style 100/108、wiki-markdown-zh 10/37、wiki-python 5/5、wiki-web-scraping 5/5；其余 12 个夹具没有表格或表格没有文字）。计数口径固定写在脚本注释里：按 `document.querySelectorAll('td, th')` 去重数一遍、再按逐表枚举数一遍，两者这里相同（没有嵌套表）。
+
+> 更正记录：本段原先写的「531 格 / 285 清空（github 157/157、v2ex 100/306）」来自一次性的 ad-hoc 探针，探针删掉后没人能复算，数字也偏了（源码审计 P2-9）。现在以 `test/cell-loss-count.mjs` 的输出为准。
+
+**改法**：不替换成文本节点，而是把块级容器**拆开搬运**——`<br>` 仍换成空格，`<p>/<div>` 换成「一个空格 + 它原来的 children」。这样文字和行内标记（粗体、链接）都留下，又不会让块级结构把表格行撑断。
+
+**防回归**：新增夹具 `test/site/tables.html`（5 张表：微信式嵌套、多段落单元格、`<br>`+粗体+链接、含真空格、单元格内竖线 `a | b`）+ e2e **S 组 8 项**。写 S3 时踩到一个测试自身的坑：含转义竖线的行 `split('|')` 会多数一列，必须用 `split(/(?<!\\)\|/)`。
+
+### 8m.3 REQ-03：把「失败」拆成能执行的下一步
+
+新增 `src/lib/diagnose.js`，输入「错误码 + 权限状态 + 目录探测结果 + 原始异常」，输出 `{reason, title, desc, next, action}`，`action` 决定界面摆哪个按钮（`pick` 选目录 / `regrant` 授权并保存 / `save` 直接重试 / `retry` / `none`）。判定顺序（前面的命中就不再往下走）：
+
+`UNSUPPORTED`（浏览器不支持文件系统访问）→ `ABORTED`（你按了取消）→ `NO_ROOT`（还没选目录）→ `STALE_HANDLE`（NotFoundError/InvalidStateError：目录被移动或改名）→ `DENIED` → `NEED_CONFIRM`（要手势确认）→ `SLOW_STORAGE`（探测超时，iCloud 未登录或还在下载）→ `READ_FAIL` → `NOT_A_LIBRARY`（能读但既没有 `.md` 也没有 `i/`：选错了目录）→ `EMPTY_LIBRARY`（空目录，可以写）→ `WRITE_FAIL` → `UNKNOWN`。
+
+接入点：侧栏 `panel.js` 的 `copyFor()` / `renderAuthCard()` / `refreshRoot()` / `regrant()` / `reportSaveFailure()` / `handlePendingSave()`；设置页 `options.js` 的 `reasonOf()` + `refreshRoot()` / `regrant()` / `pickRoot()`。授权卡文案改成「点一下『授权并保存』…这次会连着把刚才那篇一起存进去」，按钮在有 pending 草稿时变成「授权并保存（一次完成）」。
+
+妙言 app 没装、iCloud 没登录这两种情况分别落在 `NOT_A_LIBRARY` 与 `SLOW_STORAGE`/`READ_FAIL` 上——因为扩展读不到 `~/Library/Mobile Documents/iCloud~com~tw93~miaoyan/` 这棵树时，能观测到的现象就是「目录打不开或列不出来」，话术里直接说「iCloud 可能没登录或还没下载完」，而不是假装能探测进程。
+
+### 8m.4 REQ-02：三步引导
+
+新增 `src/lib/onboarding.js`：`GUIDE_STEPS` 三步（选一次妙言库目录 → 点地址栏旁的扩展图标 → 选个分类存进去），`getGuideProgress(rootAuthorized)` 的可见规则是 **`onboarded !== true` 且还没授权过目录**；`markClippedOnce()` / `markSavedOnce()`（后者同时置 `onboarded:true`，保存成功就彻底不再打扰）。`settings.js` 新增三个键：`onboarded`、`clippedOnce`、`savedOnce`。
+
+打点位置刻意放了两处：`writer.js` 的 `saveDraft()` 成功分支（侧栏在扩展页上下文直接写盘，**不经过后台**）和 `service-worker.js` 的 `MYCLIP_SAVE` 成功分支（页内浮层走后台）——只在一处打点会导致从浮层保存后引导不消失。
+
+入口：`chrome.runtime.onInstalled` 里 `details.reason === 'install'` 才打开设置页（升级不弹）；设置页顶部 `#guide-card` + 底部「再看一次三步引导」；侧栏空状态里也渲染同一份三步（`renderPanelGuide`）。
+
+### 8m.5 REQ-04：浮层里就地换方式
+
+`src/content/content.js` 新增四个函数：`startMode(mode)`（四种模式的统一入口）、`beginMode(mode)`（新一次剪藏，清空 draft/prevDraft/prevFrame）、`switchMode(mode)`（换方式前把当前 `state.frame` 存进 `prevFrame`、或把当前草稿连同你改过的标题标签存进 `prevDraft`）、`restorePrevious()` + `updateBackButton()`（「↩ 回到刚才那篇」只在有上一篇时出现）。结果卡与范围框底栏都加了「改成框选 / 改成截图」；`MYCLIP_START` 消息改为走 `beginMode()`。
+
+一个真实教训：`switchMode()` 里先清了 `state.draft` 再切模式，忘了同步按钮，导致「↩」在切过去之后仍然是隐藏状态（T6 首跑就是这个失败）。修法是在 `startMode()` 之前补一次 `updateBackButton()`。
+
+### 8m.6 REQ-01：真实妙言库写入的两条自动化路径
+
+之前所有端到端断言都用 OPFS 根句柄（`navigator.storage.getDirectory()`）冒充库目录，**iCloud File Provider 的真实权限行为、句柄持久化、大目录枚举耗时一直没验过**。本轮补两条：
+
+1. `test/real-library-check.mjs`（不依赖浏览器）：直接往 `~/Library/Mobile Documents/iCloud~com~tw93~miaoyan/Documents` 建临时目录，用 `src/lib/miaoyan.js` 的 `buildNoteContent`/`sanitizeFileName` 写笔记 + 1×1 PNG 到 `i/`，再用**妙言自己的 CLI** `/opt/homebrew/bin/miao list` / `miao cat` 读回核对，最后删临时目录。**实测 10/10 通过**，含「真实库 2 层目录树可枚举（214 文件 / 1ms）」。
+2. `src/lib/selftest.js` + 设置页「在真实库里跑一次自检」：走扩展真实的 File System Access 写盘路径，七步（建临时目录 → 附件写 `i/` 读回 → 写笔记 → 读回核对 frontmatter → 读回核对正文与 `/i/` 引用 → 库根可枚举 → 临时目录已清理），任何失败路径都会 `removeEntry(recursive)` 清理。
+
+这里纠正一个我自己写错的断言：初版验的是「妙言会把 frontmatter 隐藏」，实测不成立——**`miao cat` 打印的是原始文件内容，frontmatter 只在 App 界面里隐藏**。改成验「frontmatter 全是标量 `key: value`」（数组会被妙言当正文渲染，依据 `~/.dsh/skills/miaoyan/SKILL.md`）。
+
+### 8m.7 顺手修的真实缺陷：冷启动读不到已授权的目录句柄
+
+排查 F2 时发现一个不是本轮需求引入的现象：**刚用 `chrome.tabs.create` 打开的扩展页面，`init()` 里第一次读 IndexedDB 里的目录句柄会拿到 `null`，同一个页面几百毫秒后再读就正常返回句柄**，且没有任何异常（`window.__errs` 空、无 unhandledrejection）。对真实用户这就是「明明授权过，侧栏却让我重新授权」。
+
+探针：`test/probe-idb.mjs`、`test/probe-coldread.mjs`、`test/probe-options.mjs`。决定性验证：把重试窗口拉到 12×300ms，设置页立刻渲染出「（已授权） · 权限有效」。
+
+改法刻意**不阻塞首屏**：`fsdb.js` 的 `getRootHandleWithRetry(attempts=2, delayMs=250)` 只等很短一下；剩下的交给 `scheduleRootRecheck(refresh, [600,2000,5000])` 在后台补读，读到句柄才重跑一次 `refreshRoot()` 并自己清掉定时器。真没授权的用户立刻看到引导，授权过的最迟 5 秒内自愈。定时器里**只读 IndexedDB，不发起任何需要用户手势的调用**。
+
+### 8m.8 独立审计与复核
+
+两个独立子 agent（`FallbacksChain/chain-1`，`reasoning: max`）分别审源码与测试质量，结论与处置全部落在
+`output/miaoyan-clipper/test/audit/V0.8.0.md`。要点：
+
+- **源码审计：无 P0**，六条红线（不外发请求、权限模型未放宽、注入安全、XSS、路径穿越、妙言格式）逐条核查通过；
+  2 条 P1 + 9 条 P2 全部修掉 —— P1-1 是「自检脚本会在**你真实的妙言库**里留垃圾」，P1-2 是「话术让你点一颗页面上不存在的按钮」。
+- **测试复核：128/128 是真的，但当时三块交付物没有证据** —— 首次安装引导端到端零覆盖、
+  `real-compare.mjs` 是不可能失败的自证脚本、真实库自检按钮没人点过。本轮补齐：引导走完真实 `onInstalled` /
+  真实剪藏 / 真实保存 / 撤销授权四条链；`real-compare.mjs` 改成 200 条断言并两轮「故意制造失败」实测 EXIT=1；
+  自检按钮改成真实点击验 7 步。
+- **补测又暴露 4 条真实缺陷**（都已修）：切回范围框后截图遮罩还盖在上面并吞鼠标事件；截图模式下「回到刚才那篇」
+  对手动用户根本不存在；授权卡文案被模块求值时的快照冻结；`diagnose()` 文档与实现不一致。
+- 审计另外撤回 6 条怀疑（定时器泄漏、复检假阳性、商店包混入垃圾、selftest 造假、竖线误算、daring-fireball 选 body
+  属设计行为），记录在同一文件里，避免下轮重查。
+
+### 8m.9 本轮没做的
+
+- `REQ-05` 及以后仍在池里「待评估」，没动代码。
+- `CHK-01` 商店「详细说明 / 版本说明」必须人在后台粘贴（Chrome Web Store API 没有改 listing 的接口），本轮只更新了 `store/listing.md` 里的文案。
+- 引导的「全新 profile 安装 → 看到引导」现在由 T8 实测（`Extensions.loadUnpacked` 就是以 `reason:'install'` 触发，扩展在 ~730ms 自己打开引导页）；但那是 CDP 加载到临时 profile，**不是从商店装**，商店首装没回放。
+- 真实目录授权手势无法自动化（headless 里 `showDirectoryPicker()` 点不动），T11b/T20 用「真实选目录后走的同一个 `saveRootHandle()`」代替。
+- `<details>` 折叠块被整块丢弃（REQ-19）、v2ex 楼主补充内容丢失（REQ-20）是**既有缺陷**，按池子规矩登记待评估，没在本轮动代码。
 
 ## 十、后续可做（未做，等你决定）
 

@@ -7,6 +7,7 @@ import { getRootHandle, queryPermissionState, requestPermissionNow } from './fsd
 import { getSettings, setSettings } from './settings.js';
 import { cacheFolderTree } from './foldercache.js';
 import { hasOriginPermission, originPattern } from './permissions.js';
+import { markSavedOnce } from './onboarding.js';
 import {
   sanitizeFileName,
   listDirNames,
@@ -287,6 +288,13 @@ export async function saveDraft(draft, opts = {}) {
       });
     } catch (err) {
       /* 记不住不影响这次保存 */
+    }
+    // v0.8.0（REQ-02）：引导第 ③ 步「保存过一次」打点。
+    // 放在这里而不是后台：侧栏保存走的是扩展页上下文，不经过 Service Worker。
+    try {
+      await markSavedOnce();
+    } catch (err) {
+      /* 忽略 */
     }
   }
   return res;

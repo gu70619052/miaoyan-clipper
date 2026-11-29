@@ -19,6 +19,10 @@ export const DEFAULT_SETTINGS = {
   autoArchive: false,         // 按域名自动归档（默认关闭，关掉时行为和 v0.6.0 完全一致）
   archiveRules: [],           // [{id, pattern, folder, enabled}]
   archiveDisabledHosts: [],   // 「此站点不再自动归档」的域名名单
+  // v0.8.0：首次安装引导（REQ-02）
+  onboarded: false,           // 用户已确认「我知道了」或已经成功保存过一次
+  clippedOnce: false,         // 已经剪藏过一次
+  savedOnce: false,           // 已经成功保存过一次
 };
 
 export async function getSettings() {

@@ -67,6 +67,75 @@ export async function getRootHandle() {
   }
 }
 
+/**
+ * 「读不到句柄」要多试两次再下结论。
+ *
+ * 实测现象（v0.8.0 排查 F2 时抓到）：刚用 chrome.tabs.create 打开的扩展页面，
+ * 在 init 里第一次读句柄会拿到 null，同一个页面过几秒再读就正常返回句柄。
+ * 真实用户身上这就是「明明授权过，设置页却显示未授权」，所以冷启动必须重试。
+ *
+ * 但重试不能把首屏卡住：这里只等很短一下（默认最多 250ms），
+ * 剩下的交给页面里的「延迟复检」（见 panel.js / options.js 的 scheduleRootRecheck），
+ * 这样真没授权的用户立刻看到引导，授权过的用户最迟 2 秒内自己纠正过来。
+ *
+ * @param {number} attempts 最多读几次
+ * @param {number} delayMs 每次之间的间隔
+ */
+export async function getRootHandleWithRetry(attempts = 2, delayMs = 250) {
+  for (let i = 0; i < attempts; i += 1) {
+    const handle = await getRootHandle();
+    if (handle) return handle;
+    if (i < attempts - 1) {
+      await new Promise((resolve) => { setTimeout(resolve, delayMs); });
+    }
+  }
+  return null;
+}
+
+/**
+ * 冷启动兜底：第一次读不到句柄时，不卡首屏，改在后台补读，读到就重跑一次页面刷新。
+ *
+ * 为什么需要：见 getRootHandleWithRetry 的注释 —— 刚打开的扩展页面在最早期读不到
+ * 刚由别的 document 写进 IndexedDB 的句柄。短重试只覆盖一部分窗口，剩下的靠这里。
+ *
+ * v0.8.0（审计 P2-7）：同一页面只保留一组定时器。定时器里**只读 IndexedDB**，
+ * 不做任何需要用户手势的调用；读到句柄就清掉其余定时器并释放，允许下次再排。
+ *
+ * @param {() => Promise<void>} refresh 页面的刷新函数（幂等）
+ * @param {number[]} delays 第几毫秒各补读一次
+ */
+let recheckTimers = null;
+
+export function scheduleRootRecheck(refresh, delays = [600, 2000, 5000]) {
+  if (recheckTimers) return; // 已经有一组在跑，不再叠加
+  const batch = [];
+  let pending = delays.length;
+  delays.forEach((delay) => {
+    batch.push(setTimeout(async () => {
+      pending -= 1;
+      let handle = null;
+      try {
+        handle = await getRootHandle();
+      } catch (err) {
+        handle = null;
+      }
+      if (!handle) {
+        // 还是读不到：这一组跑完就释放，页面下次进未授权分支可以重新排
+        if (pending === 0 && recheckTimers === batch) recheckTimers = null;
+        return;
+      }
+      batch.forEach((t) => clearTimeout(t));
+      if (recheckTimers === batch) recheckTimers = null;
+      try {
+        await refresh();
+      } catch (err) {
+        // 刷新失败不影响主流程，用户再点一次就好
+      }
+    }, delay));
+  });
+  recheckTimers = batch;
+}
+
 /** 清除库根目录句柄 */
 export async function clearRootHandle() {
   const db = await openDb();

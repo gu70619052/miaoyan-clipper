@@ -18,6 +18,19 @@
     </header>
 
     <main>
+      <!-- v0.8.0（REQ-02）：首次安装引导。选完目录就自动收起 -->
+      <section class="card guide-card" id="guide-card" hidden>
+        <div class="path-row">
+          <h2>三步开始用</h2>
+          <span class="grow"></span>
+          <button id="btn-guide-dismiss" class="btn ghost">我知道了</button>
+        </div>
+        <ol class="guide-steps" id="guide-steps"></ol>
+        <p class="muted tiny" id="guide-foot">
+          第 ① 步完成后这张卡片会自动收起；保存过第一篇之后就不再出现。
+        </p>
+      </section>
+
       <section class="card">
         <h2>妙言笔记库</h2>
         <p class="muted">
@@ -178,6 +191,19 @@
       </section>
 
       <section class="card">
+        <h2>真实妙言库写盘自检</h2>
+        <p class="muted">
+          在你授权的真实妙言库里建一个临时目录，写一篇带 frontmatter 和图片附件的笔记，
+          再读回来逐项校验，最后把临时目录删掉。<b>不会在你的库里留下任何东西。</b>
+        </p>
+        <div class="path-row">
+          <button id="btn-selftest" class="btn ghost">在真实库里跑一次自检</button>
+          <span id="selftest-summary" class="muted tiny"></span>
+        </div>
+        <pre id="selftest-out" class="diag-out" hidden></pre>
+      </section>
+
+      <section class="card">
         <h2>用法速查</h2>
         <ul class="guide">
           <li><b>点扩展图标</b>：直接剪藏当前页（自动识别正文），页面上会摆出范围框，可以拖动手柄调整范围，确认后弹出卡片直接保存。</li>
@@ -188,6 +214,9 @@
           <li><b>截图剪藏</b>：右键 →「妙言剪藏：截图剪藏」→ 在截图上再拖一次裁剪（需要先点一次扩展图标授权）。</li>
           <li><b>侧边栏</b>：点扩展图标不会打开侧边栏了；用 Chrome 工具栏右侧的「侧边栏」按钮打开，可以编辑 Markdown 后再保存。</li>
         </ul>
+        <p class="muted tiny">
+          <button id="btn-guide-show" class="btn ghost tiny">再看一次三步引导</button>
+        </p>
       </section>
 
       <p class="muted tiny legal">

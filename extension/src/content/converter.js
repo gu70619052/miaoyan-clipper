@@ -366,9 +366,30 @@
 
   function cellText(cell, ctx) {
     const clone = cell.cloneNode(true);
+    // 把块级标签压成「文字 + 分隔空格」。
+    //
+    // 注意：这里**不能**把 <p>/<div> 整个替换成一个空格——那会把元素里的文字一起丢掉。
+    // 很多站点（含微信公众号）把单元格内容包在 <td><p><span>文字</span></p></td> 里，
+    // 那样做会让整张表的每个格子都变成空字符串（表格结构还在、内容全丢，静默丢数据）。
+    //
+    // 正确做法：把块级容器「拆开」——用「一个空格 + 它原有的子节点」替换它。
+    // 这样文字保留，格子里的粗体、链接等行内标记也保留（替换成纯文本会丢格式）。
+    // v0.8.0（审计 P2-3）：先把隐藏节点滤掉。
+    // 不滤的话，下面「拆开块级容器」会把 display:none 的内容一起提上来写进笔记。
+    // 按文档顺序遍历，父级被移除后 clone.contains(子) 就是 false，不会重复处理。
+    Array.from(clone.querySelectorAll('*')).forEach((n) => {
+      if (!clone.contains(n)) return;
+      if (isHidden(n)) n.remove();
+    });
     clone.querySelectorAll('p, div, br').forEach((n) => {
-      if (n.tagName === 'BR') n.replaceWith(document.createTextNode(' '));
-      else n.replaceWith(document.createTextNode(' '));
+      if (n.tagName === 'BR') {
+        n.replaceWith(document.createTextNode(' '));
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      frag.appendChild(document.createTextNode(' '));
+      while (n.firstChild) frag.appendChild(n.firstChild);
+      n.replaceWith(frag);
     });
     return renderInlineChildren(clone, ctx).trim().replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|');
   }
